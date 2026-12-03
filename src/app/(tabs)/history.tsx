@@ -1,4 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
+import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
@@ -9,11 +10,19 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getDatabase } from '../../../db/client';
 import { exercises, type RepRange, type WeightUnit, workoutSets } from '../../../db/schema';
+import {
+  createWorkoutCsv,
+  importWorkoutCsvRows,
+  parseWorkoutCsv,
+  type WorkoutCsvPreview,
+  type WorkoutCsvSet,
+} from '../../utils/workout-csv';
 
 type WorkoutType = 'Push' | 'Pull' | 'Legs';
 type WorkoutFilter = WorkoutType | 'All';
@@ -92,6 +101,43 @@ function formatWeight(weight: number): string {
   return Number(weight.toFixed(1)).toString();
 }
 
+function loadAllSetsForCsv(): WorkoutCsvSet[] {
+  return getDatabase()
+    .select({
+      date: workoutSets.loggedAt,
+      exercise: exercises.name,
+      workoutType: exercises.muscleGroup,
+      weight: workoutSets.weight,
+      unit: workoutSets.unit,
+      reps: workoutSets.reps,
+      repsRange: workoutSets.repsRange,
+      notes: workoutSets.notes,
+    })
+    .from(workoutSets)
+    .innerJoin(exercises, eq(workoutSets.exerciseId, exercises.id))
+    .orderBy(asc(workoutSets.loggedAt), asc(workoutSets.id))
+    .all()
+    .map((set) => {
+      if (set.workoutType !== 'Push' && set.workoutType !== 'Pull' && set.workoutType !== 'Legs') {
+        throw new Error(`Unknown workout type "${set.workoutType}" cannot be exported.`);
+      }
+
+      return { ...set, workoutType: set.workoutType };
+    });
+}
+
+function downloadCsvInBrowser(csv: string, filename: string) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export default function HistoryScreen() {
   const [exerciseList, setExerciseList] = useState<Exercise[]>([]);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
@@ -105,6 +151,10 @@ export default function HistoryScreen() {
   const [editError, setEditError] = useState('');
   const [deletingEntry, setDeletingEntry] = useState<HistoryEntry | null>(null);
   const [deleteError, setDeleteError] = useState('');
+  const [csvPreview, setCsvPreview] = useState<WorkoutCsvPreview | null>(null);
+  const [csvBusy, setCsvBusy] = useState<'import' | 'export' | null>(null);
+  const [csvError, setCsvError] = useState('');
+  const [csvStatus, setCsvStatus] = useState('');
 
   useFocusEffect(
     useCallback(() => {
@@ -223,12 +273,159 @@ export default function HistoryScreen() {
     }
   }
 
+  async function exportCsv() {
+    setCsvBusy('export');
+    setCsvError('');
+    setCsvStatus('');
+
+    try {
+      const sets = loadAllSetsForCsv();
+      if (sets.length === 0) {
+        setCsvStatus('There are no workout entries to export yet.');
+        return;
+      }
+
+      const csv = createWorkoutCsv(sets);
+      const filename = `gym-pr-tracker-${new Date().toISOString().slice(0, 10)}.csv`;
+      if (Platform.OS === 'web') {
+        downloadCsvInBrowser(csv, filename);
+      } else {
+        const [{ File, Paths }, Sharing] = await Promise.all([
+          import('expo-file-system'),
+          import('expo-sharing'),
+        ]);
+        const file = new File(Paths.cache, filename);
+        await file.write(csv);
+        await Sharing.shareAsync(file.uri, {
+          dialogTitle: 'Export workout history',
+          mimeType: 'text/csv',
+          UTI: 'public.comma-separated-values-text',
+        });
+      }
+
+      setCsvStatus(`Exported ${sets.length} workout entries.`);
+    } catch (caughtError) {
+      setCsvError(
+        caughtError instanceof Error ? caughtError.message : 'Unable to export workout history.',
+      );
+    } finally {
+      setCsvBusy(null);
+    }
+  }
+
+  async function chooseCsvToImport() {
+    setCsvBusy('import');
+    setCsvError('');
+    setCsvStatus('');
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+
+      const asset = result.assets[0];
+      if (!asset.name.toLowerCase().endsWith('.csv') && !asset.mimeType?.includes('csv')) {
+        throw new Error('Choose a .csv file to import.');
+      }
+
+      let csv: string;
+      if (Platform.OS === 'web') {
+        if (!asset.file) throw new Error('The selected CSV file could not be read in this browser.');
+        csv = await asset.file.text();
+      } else {
+        const { File } = await import('expo-file-system');
+        csv = await new File(asset.uri).text();
+      }
+
+      setCsvPreview(parseWorkoutCsv(csv));
+    } catch (caughtError) {
+      setCsvError(caughtError instanceof Error ? caughtError.message : 'Unable to read this CSV file.');
+    } finally {
+      setCsvBusy(null);
+    }
+  }
+
+  function closeCsvPreview() {
+    setCsvPreview(null);
+    setCsvError('');
+  }
+
+  function confirmCsvImport() {
+    if (!csvPreview || csvPreview.invalidCount > 0 || csvPreview.rows.length === 0) return;
+
+    let result;
+    try {
+      result = importWorkoutCsvRows(csvPreview.rows);
+    } catch (caughtError) {
+      setCsvError(
+        caughtError instanceof Error ? caughtError.message : 'Unable to import workout history.',
+      );
+      return;
+    }
+
+    closeCsvPreview();
+    setCsvStatus(
+      `Imported ${result.imported} entries; skipped ${result.duplicates} exact duplicates.`,
+    );
+    try {
+      const history = loadHistory();
+      setExerciseList(history.exercises);
+      setEntries(history.entries);
+      setError('');
+    } catch (caughtError) {
+      setCsvError(
+        caughtError instanceof Error
+          ? `Import succeeded, but history could not be refreshed: ${caughtError.message}`
+          : 'Import succeeded, but history could not be refreshed.',
+      );
+    }
+  }
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.eyebrow}>YOUR TRAINING LOG</Text>
         <Text style={styles.title}>History</Text>
         <Text style={styles.subtitle}>Recent lifts, records, and the work behind them.</Text>
+
+        <View style={styles.csvCard}>
+          <Text style={styles.csvTitle}>CSV backup</Text>
+          <Text style={styles.csvDescription}>
+            Export your full workout history or import a CSV backup. Imports add entries without
+            replacing existing data.
+          </Text>
+          <View style={styles.csvActions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={csvBusy !== null}
+              onPress={chooseCsvToImport}
+              style={[styles.csvButton, csvBusy !== null && styles.csvButtonDisabled]}>
+              <Text style={styles.csvButtonText}>
+                {csvBusy === 'import' ? 'Choose CSV…' : 'Import CSV'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={csvBusy !== null}
+              onPress={exportCsv}
+              style={[styles.csvButton, styles.csvExportButton, csvBusy !== null && styles.csvButtonDisabled]}>
+              <Text style={[styles.csvButtonText, styles.csvExportButtonText]}>
+                {csvBusy === 'export' ? 'Preparing…' : 'Export CSV'}
+              </Text>
+            </Pressable>
+          </View>
+          {csvError ? (
+            <Text accessibilityRole="alert" style={styles.csvError}>
+              {csvError}
+            </Text>
+          ) : csvStatus ? (
+            <Text accessibilityLiveRegion="polite" style={styles.csvStatus}>
+              {csvStatus}
+            </Text>
+          ) : null}
+        </View>
 
         <ScrollView
           horizontal
@@ -465,6 +662,80 @@ export default function HistoryScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal
+        transparent
+        visible={csvPreview !== null}
+        animationType="fade"
+        onRequestClose={closeCsvPreview}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.csvPreviewCard}>
+            <Text style={styles.editTitle}>Review CSV import</Text>
+            <Text style={styles.editExercise}>
+              {csvPreview?.rows.length ?? 0} valid entries from {csvPreview?.totalRows ?? 0} rows
+            </Text>
+            <Text style={styles.csvPreviewHint}>
+              Existing data stays in place. Exact duplicate entries will be skipped.
+            </Text>
+
+            {csvPreview?.rows.slice(0, 5).map((row, index) => (
+              <Text key={`${row.date.toISOString()}-${index}`} style={styles.csvPreviewRow}>
+                {row.date.toLocaleDateString()} · {row.exercise} · {row.workoutType} ·{' '}
+                {row.weight === 0 ? 'Bodyweight' : `${row.weight} ${row.unit}`}
+                {row.repsRange
+                  ? ` × ${row.repsRange}`
+                  : row.reps === null
+                    ? ''
+                    : ` × ${row.reps}`}
+              </Text>
+            ))}
+
+            {csvPreview?.totalRows === 0 ? (
+              <Text style={styles.csvError}>The CSV has no workout entries.</Text>
+            ) : null}
+            {csvPreview && csvPreview.errors.length > 0 ? (
+              <ScrollView style={styles.csvErrors}>
+                {csvPreview.errors.map((rowError) => (
+                  <Text key={rowError} style={styles.csvError}>
+                    {rowError}
+                  </Text>
+                ))}
+              </ScrollView>
+            ) : null}
+            {csvError ? (
+              <Text accessibilityRole="alert" style={styles.csvError}>
+                {csvError}
+              </Text>
+            ) : null}
+
+            <View style={styles.editActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={closeCsvPreview}
+                style={styles.cancelButton}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={
+                  !csvPreview ||
+                  csvPreview.rows.length === 0 ||
+                  csvPreview.invalidCount > 0
+                }
+                onPress={confirmCsvImport}
+                style={[
+                  styles.saveButton,
+                  (!csvPreview ||
+                    csvPreview.rows.length === 0 ||
+                    csvPreview.invalidCount > 0) &&
+                    styles.csvButtonDisabled,
+                ]}>
+                <Text style={styles.saveButtonText}>Import entries</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -518,6 +789,65 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginTop: 7,
     marginBottom: 16,
+  },
+  csvCard: {
+    padding: 16,
+    marginBottom: 12,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#263347',
+    backgroundColor: '#111927',
+  },
+  csvTitle: {
+    color: '#f5f7fb',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  csvDescription: {
+    color: '#aeb9ca',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 6,
+  },
+  csvActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  csvButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#202c3d',
+  },
+  csvButtonDisabled: {
+    opacity: 0.5,
+  },
+  csvButtonText: {
+    color: '#dce4ef',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  csvExportButton: {
+    backgroundColor: '#173328',
+  },
+  csvExportButtonText: {
+    color: '#9ff3c9',
+  },
+  csvError: {
+    color: '#ff938a',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 8,
+  },
+  csvStatus: {
+    color: '#9ff3c9',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 10,
   },
   filterList: {
     gap: 8,
@@ -687,6 +1017,34 @@ const styles = StyleSheet.create({
     borderColor: '#354257',
     backgroundColor: '#111927',
     padding: 20,
+  },
+  csvPreviewCard: {
+    width: '100%',
+    maxWidth: 460,
+    maxHeight: '85%',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#354257',
+    backgroundColor: '#111927',
+    padding: 20,
+  },
+  csvPreviewHint: {
+    color: '#aeb9ca',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 10,
+  },
+  csvPreviewRow: {
+    color: '#dce4ef',
+    fontSize: 12,
+    lineHeight: 18,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#263347',
+  },
+  csvErrors: {
+    maxHeight: 150,
+    marginTop: 8,
   },
   editTitle: {
     color: '#f5f7fb',
