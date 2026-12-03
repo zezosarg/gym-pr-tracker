@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getDatabase } from '../../../db/client';
 import { exercises, type RepRange, type WeightUnit, workoutSets } from '../../../db/schema';
+import { compareProgressSets } from '../../utils/progress';
 
 type WorkoutType = 'Push' | 'Pull' | 'Legs';
 type Exercise = typeof exercises.$inferSelect;
@@ -70,7 +71,7 @@ function localDateKey(date: Date): string {
 
 function heaviestSet(sets: BestSet[]): BestSet | null {
   return sets.reduce<BestSet | null>((best, set) => {
-    if (!best || toKilograms(set.weight, set.unit) > toKilograms(best.weight, best.unit)) {
+    if (!best || compareProgressSets(set, best) > 0) {
       return set;
     }
     return best;
@@ -300,9 +301,7 @@ export default function LogScreen() {
     }
 
     try {
-      const previousBestKg = records.overallPr
-        ? toKilograms(records.overallPr.weight, records.overallPr.unit)
-        : null;
+      const newSet: BestSet = { weight: parsedWeight, unit, reps: parsedReps, repsRange: repRange };
       getDatabase()
         .insert(workoutSets)
         .values({
@@ -318,7 +317,7 @@ export default function LogScreen() {
 
       const updatedRecords = getExerciseRecords(selectedExerciseId);
       const isNewRecord =
-        previousBestKg === null || toKilograms(parsedWeight, unit) > previousBestKg;
+        records.overallPr === null || compareProgressSets(newSet, records.overallPr) > 0;
       setRecords((current) => ({
         ...updatedRecords,
         lastWorkoutSet: current.lastWorkoutSet,
@@ -477,7 +476,7 @@ export default function LogScreen() {
             <View style={styles.recordDivider} />
             <View style={styles.recordMetric}>
               <Text style={styles.recordLabel}>ALL-TIME PR</Text>
-              <Text style={styles.recordDate}>Heaviest recorded lift</Text>
+              <Text style={styles.recordDate}>Heaviest, then most reps</Text>
               <Text style={styles.recordValue}>{formatBestSet(records.overallPr, unit)}</Text>
             </View>
           </View>

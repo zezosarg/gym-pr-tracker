@@ -23,6 +23,7 @@ import {
   type WorkoutCsvPreview,
   type WorkoutCsvSet,
 } from '../../utils/workout-csv';
+import { compareProgressSets } from '../../utils/progress';
 
 type WorkoutType = 'Push' | 'Pull' | 'Legs';
 type WorkoutFilter = WorkoutType | 'All';
@@ -40,14 +41,10 @@ interface HistoryEntry {
   repsRange: RepRange | null;
   notes: string | null;
   loggedAt: Date;
-  isWeightPr: boolean;
+  isProgressPr: boolean;
 }
 
 const repOptions = ['<6', '6', '8', '10', '12', '>12'] as const;
-
-function toKilograms(weight: number, unit: WeightUnit): number {
-  return unit === 'lbs' ? weight / 2.2046226218 : weight;
-}
 
 function loadHistory(): { exercises: Exercise[]; entries: HistoryEntry[] } {
   const database = getDatabase();
@@ -71,16 +68,15 @@ function loadHistory(): { exercises: Exercise[]; entries: HistoryEntry[] } {
     .orderBy(asc(workoutSets.loggedAt), asc(workoutSets.id))
     .all();
 
-  const bestByExercise = new Map<number, number>();
+  const bestByExercise = new Map<
+    number,
+    (typeof chronologicalSets)[number]
+  >();
   const entries = chronologicalSets.map((set) => {
-    const weightInKg = toKilograms(set.weight, set.unit);
     const previousBest = bestByExercise.get(set.exerciseId);
-    const isWeightPr = previousBest === undefined || weightInKg > previousBest;
-    bestByExercise.set(
-      set.exerciseId,
-      previousBest === undefined ? weightInKg : Math.max(previousBest, weightInKg),
-    );
-    return { ...set, isWeightPr };
+    const isProgressPr = previousBest === undefined || compareProgressSets(set, previousBest) > 0;
+    if (isProgressPr) bestByExercise.set(set.exerciseId, set);
+    return { ...set, isProgressPr };
   });
 
   return {
@@ -492,7 +488,7 @@ export default function HistoryScreen() {
                         <Text style={styles.archivedBadgeText}>ARCHIVED</Text>
                       </View>
                     ) : null}
-                    {entry.isWeightPr ? (
+                    {entry.isProgressPr ? (
                       <View style={styles.prBadge}>
                         <Text style={styles.prBadgeText}>NEW PR</Text>
                       </View>
