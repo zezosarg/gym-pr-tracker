@@ -1,11 +1,19 @@
 import { asc, eq } from 'drizzle-orm';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getDatabase } from '../../../db/client';
-import { exercises, type WeightUnit, workoutSets } from '../../../db/schema';
+import { exercises, type RepRange, type WeightUnit, workoutSets } from '../../../db/schema';
 
 type WorkoutType = 'Push' | 'Pull' | 'Legs';
 type WorkoutFilter = WorkoutType | 'All';
@@ -20,10 +28,13 @@ interface HistoryEntry {
   weight: number;
   unit: WeightUnit;
   reps: number | null;
+  repsRange: RepRange | null;
   notes: string | null;
   loggedAt: Date;
   isWeightPr: boolean;
 }
+
+const repOptions = ['<6', '6', '8', '10', '12', '>12'] as const;
 
 function toKilograms(weight: number, unit: WeightUnit): number {
   return unit === 'lbs' ? weight / 2.2046226218 : weight;
@@ -42,6 +53,7 @@ function loadHistory(): { exercises: Exercise[]; entries: HistoryEntry[] } {
       weight: workoutSets.weight,
       unit: workoutSets.unit,
       reps: workoutSets.reps,
+      repsRange: workoutSets.repsRange,
       notes: workoutSets.notes,
       loggedAt: workoutSets.loggedAt,
     })
@@ -53,9 +65,12 @@ function loadHistory(): { exercises: Exercise[]; entries: HistoryEntry[] } {
   const bestByExercise = new Map<number, number>();
   const entries = chronologicalSets.map((set) => {
     const weightInKg = toKilograms(set.weight, set.unit);
-    const previousBest = bestByExercise.get(set.exerciseId) ?? 0;
-    const isWeightPr = weightInKg > previousBest;
-    bestByExercise.set(set.exerciseId, Math.max(previousBest, weightInKg));
+    const previousBest = bestByExercise.get(set.exerciseId);
+    const isWeightPr = previousBest === undefined || weightInKg > previousBest;
+    bestByExercise.set(
+      set.exerciseId,
+      previousBest === undefined ? weightInKg : Math.max(previousBest, weightInKg),
+    );
     return { ...set, isWeightPr };
   });
 
@@ -83,6 +98,13 @@ export default function HistoryScreen() {
   const [workoutFilter, setWorkoutFilter] = useState<WorkoutFilter>('All');
   const [exerciseFilter, setExerciseFilter] = useState<number | 'all'>('all');
   const [error, setError] = useState('');
+  const [editingEntry, setEditingEntry] = useState<HistoryEntry | null>(null);
+  const [editWeight, setEditWeight] = useState('');
+  const [editReps, setEditReps] = useState('');
+  const [editRepRange, setEditRepRange] = useState<RepRange | null>(null);
+  const [editError, setEditError] = useState('');
+  const [deletingEntry, setDeletingEntry] = useState<HistoryEntry | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   useFocusEffect(
     useCallback(() => {
@@ -112,6 +134,93 @@ export default function HistoryScreen() {
   function chooseWorkoutFilter(filter: WorkoutFilter) {
     setWorkoutFilter(filter);
     setExerciseFilter('all');
+  }
+
+  function openEdit(entry: HistoryEntry) {
+    setEditingEntry(entry);
+    setEditWeight(String(entry.weight));
+    setEditReps(entry.reps === null ? '' : String(entry.reps));
+    setEditRepRange(entry.repsRange);
+    setEditError('');
+  }
+
+  function closeEdit() {
+    setEditingEntry(null);
+    setEditError('');
+  }
+
+  function saveEdit() {
+    if (!editingEntry) return;
+
+    const parsedWeight = Number(editWeight);
+    const parsedReps = editReps.trim() === '' ? null : Number(editReps);
+    if (editWeight.trim() === '' || !Number.isFinite(parsedWeight) || parsedWeight < 0) {
+      setEditError('Enter a weight of zero or more.');
+      return;
+    }
+    if (parsedReps !== null && (!Number.isInteger(parsedReps) || parsedReps <= 0)) {
+      setEditError('Reps must be a whole number greater than zero.');
+      return;
+    }
+
+    try {
+      getDatabase()
+        .update(workoutSets)
+        .set({ weight: parsedWeight, reps: parsedReps, repsRange: editRepRange })
+        .where(eq(workoutSets.id, editingEntry.id))
+        .run();
+
+      const history = loadHistory();
+      setExerciseList(history.exercises);
+      setEntries(history.entries);
+      closeEdit();
+    } catch (caughtError) {
+      setEditError(
+        caughtError instanceof Error ? caughtError.message : 'Unable to update this history entry.',
+      );
+    }
+  }
+
+  function openDelete(entry: HistoryEntry) {
+    setDeletingEntry(entry);
+    setDeleteError('');
+  }
+
+  function closeDelete() {
+    setDeletingEntry(null);
+    setDeleteError('');
+  }
+
+  function deleteEntry() {
+    if (!deletingEntry) return;
+
+    try {
+      getDatabase()
+        .delete(workoutSets)
+        .where(eq(workoutSets.id, deletingEntry.id))
+        .run();
+    } catch (caughtError) {
+      setDeleteError(
+        caughtError instanceof Error ? caughtError.message : 'Unable to delete this history entry.',
+      );
+      return;
+    }
+
+    const deletedId = deletingEntry.id;
+    closeDelete();
+    setEntries((currentEntries) => currentEntries.filter((entry) => entry.id !== deletedId));
+    try {
+      const history = loadHistory();
+      setExerciseList(history.exercises);
+      setEntries(history.entries);
+      setError('');
+    } catch (caughtError) {
+      setError(
+        caughtError instanceof Error
+          ? `Entry deleted, but history could not be refreshed: ${caughtError.message}`
+          : 'Entry deleted, but history could not be refreshed.',
+      );
+    }
   }
 
   return (
@@ -195,16 +304,167 @@ export default function HistoryScreen() {
                 </View>
                 <View style={styles.resultRow}>
                   <Text style={styles.weight}>
-                    {formatWeight(entry.weight)} {entry.unit}
+                    {entry.weight === 0 ? 'Bodyweight' : `${formatWeight(entry.weight)} ${entry.unit}`}
                   </Text>
-                  {entry.reps ? <Text style={styles.reps}>× {entry.reps} reps</Text> : null}
+                  {entry.repsRange ? (
+                    <Text style={styles.reps}>× {entry.repsRange} reps</Text>
+                  ) : entry.reps ? (
+                    <Text style={styles.reps}>× {entry.reps} reps</Text>
+                  ) : null}
                 </View>
                 {entry.notes ? <Text style={styles.notes}>{entry.notes}</Text> : null}
+                <View style={styles.entryActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openEdit(entry)}
+                    style={styles.editButton}>
+                    <Text style={styles.editButtonText}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${entry.exerciseName} history entry`}
+                    onPress={() => openDelete(entry)}
+                    style={styles.deleteButton}>
+                    <Text style={styles.deleteButtonText}>Delete</Text>
+                  </Pressable>
+                </View>
               </View>
             ))}
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        transparent
+        visible={editingEntry !== null}
+        animationType="fade"
+        onRequestClose={closeEdit}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.editCard}>
+            <Text style={styles.editTitle}>Edit entry</Text>
+            <Text style={styles.editExercise}>{editingEntry?.exerciseName}</Text>
+
+            <Text style={styles.editFieldLabel}>Weight ({editingEntry?.unit})</Text>
+            <TextInput
+              value={editWeight}
+              onChangeText={setEditWeight}
+              keyboardType="decimal-pad"
+              placeholder="0"
+              placeholderTextColor="#647084"
+              style={styles.editInput}
+              accessibilityLabel={`Weight in ${editingEntry?.unit ?? 'selected unit'}`}
+              returnKeyType="done"
+            />
+
+            <Text style={styles.editFieldLabel}>Reps (optional)</Text>
+            <View style={styles.editRepOptions}>
+              {repOptions.map((option) => {
+                const isRange = option === '<6' || option === '>12';
+                const selected = isRange
+                  ? editRepRange === option
+                  : editReps === option && editRepRange === null;
+                return (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      if (isRange) {
+                        setEditReps('');
+                        setEditRepRange(selected ? null : option);
+                      } else {
+                        setEditReps(selected ? '' : option);
+                        setEditRepRange(null);
+                      }
+                    }}
+                    style={[styles.editRepOption, selected && styles.editRepOptionSelected]}>
+                    <Text
+                      style={[
+                        styles.editRepOptionText,
+                        selected && styles.editRepOptionTextSelected,
+                      ]}>
+                      {option}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              value={editReps}
+              onChangeText={(value) => {
+                setEditReps(value);
+                setEditRepRange(null);
+              }}
+              keyboardType="number-pad"
+              placeholder="Reps"
+              placeholderTextColor="#647084"
+              style={styles.editInput}
+              accessibilityLabel="Reps, optional"
+              returnKeyType="done"
+            />
+
+            {editError ? (
+              <Text accessibilityRole="alert" style={styles.editError}>
+                {editError}
+              </Text>
+            ) : null}
+
+            <View style={styles.editActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={closeEdit}
+                style={styles.cancelButton}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={saveEdit}
+                style={styles.saveButton}>
+                <Text style={styles.saveButtonText}>Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        transparent
+        visible={deletingEntry !== null}
+        animationType="fade"
+        onRequestClose={closeDelete}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.editCard}>
+            <Text style={styles.editTitle}>Delete this entry?</Text>
+            <Text style={styles.editExercise}>
+              {deletingEntry?.exerciseName} · {deletingEntry?.workoutType} day
+            </Text>
+            <Text style={styles.deleteConfirmText}>
+              This workout history entry will be permanently deleted.
+            </Text>
+
+            {deleteError ? (
+              <Text accessibilityRole="alert" style={styles.editError}>
+                {deleteError}
+              </Text>
+            ) : null}
+
+            <View style={styles.editActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={closeDelete}
+                style={styles.cancelButton}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={deleteEntry}
+                style={styles.deleteConfirmButton}>
+                <Text style={styles.deleteConfirmButtonText}>Delete</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -377,6 +637,169 @@ const styles = StyleSheet.create({
     borderTopColor: '#263347',
     paddingTop: 10,
     marginTop: 11,
+  },
+  entryActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 12,
+  },
+  editButton: {
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    borderRadius: 12,
+    backgroundColor: '#202c3d',
+  },
+  editButtonText: {
+    color: '#dce4ef',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  deleteButton: {
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#663d46',
+    backgroundColor: '#34202a',
+  },
+  deleteButtonText: {
+    color: '#ffb1b1',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modalBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+  },
+  editCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#354257',
+    backgroundColor: '#111927',
+    padding: 20,
+  },
+  editTitle: {
+    color: '#f5f7fb',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  editExercise: {
+    color: '#aeb9ca',
+    fontSize: 14,
+    marginTop: 6,
+    marginBottom: 16,
+  },
+  deleteConfirmText: {
+    color: '#aeb9ca',
+    fontSize: 14,
+    lineHeight: 21,
+    marginBottom: 8,
+  },
+  editFieldLabel: {
+    color: '#aeb9ca',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 7,
+  },
+  editRepOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 10,
+  },
+  editRepOption: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#263347',
+    borderRadius: 12,
+    backgroundColor: '#0c131e',
+    paddingHorizontal: 8,
+  },
+  editRepOptionSelected: {
+    borderColor: '#83f0bd',
+    backgroundColor: '#173328',
+  },
+  editRepOptionText: {
+    color: '#aeb9ca',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  editRepOptionTextSelected: {
+    color: '#9ff3c9',
+  },
+  editInput: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: '#263347',
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    marginBottom: 14,
+    backgroundColor: '#0c131e',
+    color: '#fff',
+    fontSize: 15,
+  },
+  editError: {
+    color: '#ff938a',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  editActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 8,
+  },
+  cancelButton: {
+    minWidth: 90,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    backgroundColor: '#202c3d',
+  },
+  cancelButtonText: {
+    color: '#dce4ef',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  saveButton: {
+    minWidth: 90,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    backgroundColor: '#83f0bd',
+  },
+  saveButtonText: {
+    color: '#092218',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  deleteConfirmButton: {
+    minWidth: 90,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    backgroundColor: '#a83d42',
+  },
+  deleteConfirmButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '900',
   },
   emptyCard: {
     alignItems: 'center',

@@ -1,0 +1,1 @@
+ALTER TABLE `workout_sets` ADD `reps_range` text;

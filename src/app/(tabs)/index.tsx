@@ -1,5 +1,6 @@
 import { asc, desc, eq } from 'drizzle-orm';
-import { useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -12,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getDatabase } from '../../../db/client';
-import { exercises, type WeightUnit, workoutSets } from '../../../db/schema';
+import { exercises, type RepRange, type WeightUnit, workoutSets } from '../../../db/schema';
 
 type WorkoutType = 'Push' | 'Pull' | 'Legs';
 type Exercise = typeof exercises.$inferSelect;
@@ -21,6 +22,7 @@ interface BestSet {
   weight: number;
   unit: WeightUnit;
   reps: number | null;
+  repsRange: RepRange | null;
 }
 
 interface ExerciseRecords {
@@ -30,7 +32,7 @@ interface ExerciseRecords {
 }
 
 const workoutTypes: WorkoutType[] = ['Push', 'Pull', 'Legs'];
-const repOptions = ['1', '3', '5', '8', '10', '12'];
+const repOptions = ['<6', '6', '8', '10', '12', '>12'] as const;
 const emptyRecords: ExerciseRecords = {
   lastWorkoutSet: null,
   lastWorkoutDate: null,
@@ -51,8 +53,11 @@ function formatNumber(value: number): string {
 
 function formatBestSet(set: BestSet | null, unit: WeightUnit): string {
   if (!set) return 'No record yet';
+  const repValue = set.repsRange ?? set.reps;
+  const repText = repValue === null ? '' : ` × ${repValue}`;
+  if (set.weight === 0) return `Bodyweight${repText}`;
   const displayedWeight = formatNumber(fromKilograms(toKilograms(set.weight, set.unit), unit));
-  return `${displayedWeight} ${unit}${set.reps === null ? '' : ` × ${set.reps}`}`;
+  return `${displayedWeight} ${unit}${repText}`;
 }
 
 function formatWorkoutDate(date: Date): string {
@@ -78,6 +83,7 @@ function getExerciseRecords(exerciseId: number): ExerciseRecords {
       weight: workoutSets.weight,
       unit: workoutSets.unit,
       reps: workoutSets.reps,
+      repsRange: workoutSets.repsRange,
       loggedAt: workoutSets.loggedAt,
     })
     .from(workoutSets)
@@ -117,13 +123,23 @@ export default function LogScreen() {
   );
   const [unit, setUnit] = useState<WeightUnit>('kg');
   const [weight, setWeight] = useState('');
+  const [isBodyWeight, setIsBodyWeight] = useState(false);
   const [reps, setReps] = useState('');
+  const [repRange, setRepRange] = useState<RepRange | null>(null);
   const [search, setSearch] = useState('');
   const [customExercise, setCustomExercise] = useState('');
   const [managingExercises, setManagingExercises] = useState(false);
   const [exerciseToArchive, setExerciseToArchive] = useState<Exercise | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useFocusEffect(
+    useCallback(() => {
+      setRecords(
+        selectedExerciseId === null ? emptyRecords : getExerciseRecords(selectedExerciseId),
+      );
+    }, [selectedExerciseId]),
+  );
 
   const selectedExercise = exerciseList.find(({ id }) => id === selectedExerciseId);
   const filteredExercises = exerciseList.filter(
@@ -163,6 +179,13 @@ export default function LogScreen() {
   function adjustWeight(amount: number) {
     const currentWeight = Number(weight) || 0;
     setWeight(formatNumber(Math.max(0, currentWeight + amount)));
+    setIsBodyWeight(false);
+  }
+
+  function toggleBodyWeight() {
+    const nextIsBodyWeight = !isBodyWeight;
+    setIsBodyWeight(nextIsBodyWeight);
+    setWeight(nextIsBodyWeight ? '0' : '');
   }
 
   function addCustomExercise() {
@@ -248,6 +271,7 @@ export default function LogScreen() {
         setRecords(nextExercise ? getExerciseRecords(nextExercise.id) : emptyRecords);
         setWeight('');
         setReps('');
+        setRepRange(null);
       }
       setMessage(`${exerciseToArchive.name} removed. Its history is preserved.`);
       setExerciseToArchive(null);
@@ -266,8 +290,8 @@ export default function LogScreen() {
       setError('Choose an exercise before recording a max.');
       return;
     }
-    if (!Number.isFinite(parsedWeight) || parsedWeight <= 0) {
-      setError('Enter a weight greater than zero.');
+    if (weight.trim() === '' || !Number.isFinite(parsedWeight) || parsedWeight < 0) {
+      setError('Enter a weight of zero or more.');
       return;
     }
     if (parsedReps !== null && (!Number.isInteger(parsedReps) || parsedReps <= 0)) {
@@ -286,6 +310,7 @@ export default function LogScreen() {
           weight: parsedWeight,
           unit,
           reps: parsedReps,
+          repsRange: repRange,
           notes: null,
           loggedAt: new Date(),
         })
@@ -301,7 +326,9 @@ export default function LogScreen() {
       }));
       setMessage(isNewRecord ? 'New personal best recorded. Strong work!' : 'Lift saved to your history.');
       setWeight('');
+      setIsBodyWeight(false);
       setReps('');
+      setRepRange(null);
       setError('');
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : 'Unable to record this lift.');
@@ -478,6 +505,28 @@ export default function LogScreen() {
             </View>
           </View>
 
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Body weight"
+            accessibilityState={{ selected: isBodyWeight }}
+            onPress={toggleBodyWeight}
+            style={[styles.bodyWeightOption, isBodyWeight && styles.bodyWeightOptionSelected]}>
+            <View
+              style={[
+                styles.bodyWeightCheckbox,
+                isBodyWeight && styles.bodyWeightCheckboxSelected,
+              ]}>
+              {isBodyWeight ? <Text style={styles.bodyWeightCheckmark}>✓</Text> : null}
+            </View>
+            <Text
+              style={[
+                styles.bodyWeightOptionText,
+                isBodyWeight && styles.bodyWeightOptionTextSelected,
+              ]}>
+              Body weight (0 {unit})
+            </Text>
+          </Pressable>
+
           <View style={styles.weightControl}>
             <Pressable
               accessibilityRole="button"
@@ -488,7 +537,10 @@ export default function LogScreen() {
             </Pressable>
             <TextInput
               value={weight}
-              onChangeText={setWeight}
+              onChangeText={(value) => {
+                setWeight(value);
+                setIsBodyWeight(false);
+              }}
               keyboardType="decimal-pad"
               placeholder="0"
               placeholderTextColor="#647084"
@@ -512,21 +564,33 @@ export default function LogScreen() {
           </View>
           <View style={styles.repsOptions}>
             {repOptions.map((option) => {
-              const selected = reps === option;
+              const isRange = option === '<6' || option === '>12';
+              const selected = isRange ? repRange === option : reps === option;
               return (
                 <Pressable
                   key={option}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  onPress={() => setReps(selected ? '' : option)}
+                  onPress={() => {
+                    if (isRange) {
+                      setReps('');
+                      setRepRange(selected ? null : option);
+                    } else {
+                      setRepRange(null);
+                      setReps(selected ? '' : option);
+                    }
+                  }}
                   style={[styles.repPill, selected && styles.repPillSelected]}>
                   <Text style={[styles.repText, selected && styles.repTextSelected]}>{option}</Text>
                 </Pressable>
               );
             })}
             <TextInput
-              value={repOptions.includes(reps) ? '' : reps}
-              onChangeText={setReps}
+              value={repOptions.some((option) => option === reps) || repRange !== null ? '' : reps}
+              onChangeText={(value) => {
+                setReps(value);
+                setRepRange(null);
+              }}
               keyboardType="number-pad"
               placeholder="Other"
               placeholderTextColor="#758195"
@@ -908,6 +972,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 16,
     gap: 8,
+  },
+  bodyWeightOption: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#263347',
+    backgroundColor: '#0c131e',
+  },
+  bodyWeightOptionSelected: {
+    borderColor: '#83f0bd',
+    backgroundColor: '#173328',
+  },
+  bodyWeightCheckbox: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#758195',
+  },
+  bodyWeightCheckboxSelected: {
+    borderColor: '#83f0bd',
+    backgroundColor: '#83f0bd',
+  },
+  bodyWeightCheckmark: {
+    color: '#092218',
+    fontSize: 12,
+    fontWeight: '900',
+    lineHeight: 15,
+  },
+  bodyWeightOptionText: {
+    color: '#aeb9ca',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  bodyWeightOptionTextSelected: {
+    color: '#9ff3c9',
   },
   stepperButton: {
     width: 52,

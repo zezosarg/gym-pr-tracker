@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export type WeightUnit = 'kg' | 'lbs';
+export type RepRange = '<6' | '>12';
 
 export const exercises = sqliteTable('exercises', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -20,6 +21,7 @@ export const workoutSets = sqliteTable('workout_sets', {
     .references(() => exercises.id, { onDelete: 'cascade' }),
   weight: real('weight').notNull(),
   reps: integer('reps'),
+  repsRange: text('reps_range').$type<RepRange>(),
   unit: text('unit').$type<WeightUnit>().notNull().default('kg'),
   notes: text('notes'),
   loggedAt: integer('logged_at', { mode: 'timestamp_ms' }).notNull(),

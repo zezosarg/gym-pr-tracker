@@ -17,6 +17,11 @@ export default function AppTabs() {
             style={[styles.link, pathname === '/history' && styles.selectedLink]}>
             History
           </Link>
+          <Link
+            href="/calendar"
+            style={[styles.link, pathname === '/calendar' && styles.selectedLink]}>
+            Calendar
+          </Link>
         </View>
       </View>
     </View>
