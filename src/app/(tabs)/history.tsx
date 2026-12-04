@@ -322,24 +322,50 @@ export default function HistoryScreen() {
       }
 
       const csv = createWorkoutCsv(sets);
-      const filename = `gym-pr-tracker-${new Date().toISOString().slice(0, 10)}.csv`;
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `gym-pr-tracker-${timestamp}.csv`;
       if (Platform.OS === 'web') {
         downloadCsvInBrowser(csv, filename);
-      } else {
-        const [{ File, Paths }, Sharing] = await Promise.all([
-          import('expo-file-system'),
-          import('expo-sharing'),
-        ]);
-        const file = new File(Paths.cache, filename);
-        await file.write(csv);
-        await Sharing.shareAsync(file.uri, {
-          dialogTitle: 'Export workout history',
-          mimeType: 'text/csv',
-          UTI: 'public.comma-separated-values-text',
-        });
+        setCsvStatus(`Downloaded ${sets.length} workout entries to your browser's download location.`);
+        return;
       }
 
-      setCsvStatus(`Exported ${sets.length} workout entries.`);
+      if (Platform.OS === 'android' && Number(Platform.Version) >= 30) {
+        const FileSystem = await import('expo-file-system/legacy');
+        const directory = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+        if (!directory.granted) {
+          setCsvStatus('Folder selection canceled. No CSV was saved.');
+          return;
+        }
+
+        const fileUri = await FileSystem.StorageAccessFramework.createFileAsync(
+          directory.directoryUri,
+          filename.replace(/\.csv$/i, ''),
+          'text/csv',
+        );
+        await FileSystem.writeAsStringAsync(fileUri, csv, {
+          encoding: FileSystem.EncodingType.UTF8,
+        });
+        setCsvStatus(`Saved ${sets.length} workout entries to the selected folder.`);
+        return;
+      }
+
+      const [{ File, Paths }, Sharing] = await Promise.all([
+        import('expo-file-system'),
+        import('expo-sharing'),
+      ]);
+      const file = new File(Paths.cache, filename);
+      await file.write(csv);
+      await Sharing.shareAsync(file.uri, {
+        dialogTitle: 'Export workout history',
+        mimeType: 'text/csv',
+        UTI: 'public.comma-separated-values-text',
+      });
+      setCsvStatus(
+        Platform.OS === 'ios'
+          ? 'Choose "Save to Files" in the share menu to save a local copy.'
+          : 'Choose a destination in the share menu to save a local copy.',
+      );
     } catch (caughtError) {
       setCsvError(
         caughtError instanceof Error ? caughtError.message : 'Unable to export workout history.',
@@ -402,8 +428,10 @@ export default function HistoryScreen() {
     }
 
     closeCsvPreview();
+    const newExerciseSummary =
+      result.exercisesAdded === 1 ? '1 new exercise' : `${result.exercisesAdded} new exercises`;
     setCsvStatus(
-      `Imported ${result.imported} entries; skipped ${result.duplicates} exact duplicates.`,
+      `Imported ${result.imported} entries; added ${newExerciseSummary}; skipped ${result.duplicates} exact duplicates.`,
     );
     try {
       const history = loadHistory();
@@ -429,8 +457,9 @@ export default function HistoryScreen() {
         <View style={styles.csvCard}>
           <Text style={styles.csvTitle}>CSV backup</Text>
           <Text style={styles.csvDescription}>
-            Export your full workout history or import a CSV backup. Imports add entries without
-            replacing existing data.
+            Save a local copy of your workout history or import a CSV backup. Android lets you pick
+            a folder on Android 11 and newer. On iOS and older Android, choose a local destination
+            from the share menu. Imports add entries without replacing existing data.
           </Text>
           <View style={styles.csvActions}>
             <Pressable

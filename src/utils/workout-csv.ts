@@ -24,6 +24,7 @@ export interface WorkoutCsvPreview {
 export interface WorkoutCsvImportResult {
   imported: number;
   duplicates: number;
+  exercisesAdded: number;
 }
 
 const headers = [
@@ -238,8 +239,8 @@ export function parseWorkoutCsv(csv: string): WorkoutCsvPreview {
   return { rows, errors, invalidCount, totalRows: dataRows.length };
 }
 
-function exerciseKey(name: string, workoutType: string): string {
-  return `${name.trim().toLocaleLowerCase()}\u0000${workoutType}`;
+function exerciseKey(name: string): string {
+  return name.trim().toLocaleLowerCase();
 }
 
 function setKey(
@@ -267,12 +268,13 @@ export function importWorkoutCsvRows(rows: WorkoutCsvSet[]): WorkoutCsvImportRes
 
   return database.transaction((transaction) => {
     const exerciseRows = transaction.select().from(exercises).all();
-    const exerciseIds = new Map(
-      exerciseRows.map((exercise) => [
-        exerciseKey(exercise.name, exercise.muscleGroup),
-        exercise.id,
-      ]),
-    );
+    const exercisesByName = new Map<string, (typeof exerciseRows)[number][]>();
+    for (const exercise of exerciseRows) {
+      const key = exerciseKey(exercise.name);
+      const matchingExercises = exercisesByName.get(key) ?? [];
+      matchingExercises.push(exercise);
+      exercisesByName.set(key, matchingExercises);
+    }
     const existingSets = transaction
       .select({
         exerciseId: workoutSets.exerciseId,
@@ -301,24 +303,39 @@ export function importWorkoutCsvRows(rows: WorkoutCsvSet[]): WorkoutCsvImportRes
 
     let imported = 0;
     let duplicates = 0;
+    let exercisesAdded = 0;
 
     for (const row of rows) {
-      const currentExerciseKey = exerciseKey(row.exercise, row.workoutType);
-      let exerciseId = exerciseIds.get(currentExerciseKey);
-      if (exerciseId === undefined) {
-        const result = transaction
+      const currentExerciseKey = exerciseKey(row.exercise);
+      const matchingExercises = exercisesByName.get(currentExerciseKey) ?? [];
+      let exercise = matchingExercises.find(
+        (existingExercise) => existingExercise.muscleGroup === row.workoutType,
+      );
+      if (!exercise && matchingExercises.length > 0) {
+        const existingWorkoutTypes = [
+          ...new Set(matchingExercises.map((existingExercise) => existingExercise.muscleGroup)),
+        ].join(', ');
+        throw new Error(
+          `Exercise "${row.exercise}" already belongs to ${existingWorkoutTypes}, but the CSV lists it under ${row.workoutType}.`,
+        );
+      }
+      if (!exercise) {
+        exercise = transaction
           .insert(exercises)
           .values({
             name: row.exercise,
             muscleGroup: row.workoutType,
           })
-          .run();
-        exerciseId = result.lastInsertRowId;
-        exerciseIds.set(currentExerciseKey, exerciseId);
+          .returning()
+          .get();
+        if (!exercise) throw new Error(`Unable to create exercise "${row.exercise}".`);
+        matchingExercises.push(exercise);
+        exercisesByName.set(currentExerciseKey, matchingExercises);
+        exercisesAdded += 1;
       }
 
       const importedSetKey = setKey(
-        exerciseId,
+        exercise.id,
         row.date,
         row.weight,
         row.unit,
@@ -334,7 +351,7 @@ export function importWorkoutCsvRows(rows: WorkoutCsvSet[]): WorkoutCsvImportRes
       transaction
         .insert(workoutSets)
         .values({
-          exerciseId,
+          exerciseId: exercise.id,
           weight: row.weight,
           unit: row.unit,
           reps: row.reps,
@@ -347,6 +364,6 @@ export function importWorkoutCsvRows(rows: WorkoutCsvSet[]): WorkoutCsvImportRes
       imported += 1;
     }
 
-    return { imported, duplicates };
+    return { imported, duplicates, exercisesAdded };
   });
 }
