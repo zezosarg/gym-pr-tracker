@@ -57,11 +57,15 @@ jobs:
 
           const readmePath = 'README.md';
           const readme = fs.readFileSync(readmePath, 'utf8');
+          const apkLinkPattern =
+            /\[Download the latest APK\]\(https:\/\/expo\.dev\/artifacts\/eas\/[^)\s]+\)/;
+          if (!apkLinkPattern.test(readme)) {
+            throw new Error('Could not find the Markdown APK download link in README.md.');
+          }
           const updated = readme.replace(
-            /^APK download link:.*$/im,
-            `APK download link: [Download the latest APK](${url})`,
+            apkLinkPattern,
+            `[Download the latest APK](${url})`,
           );
-          if (updated === readme) throw new Error('Could not find the APK download link in README.md.');
           fs.writeFileSync(readmePath, updated);
           NODE
 

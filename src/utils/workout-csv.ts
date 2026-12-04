@@ -54,7 +54,7 @@ export function createWorkoutCsv(sets: WorkoutCsvSet[]): string {
     set.notes ?? '',
   ]);
 
-  return `\uFEFF${[headers, ...rows]
+  return `${[headers, ...rows]
     .map((row) => row.map(escapeCsvField).join(','))
     .join('\r\n')}\r\n`;
 }
