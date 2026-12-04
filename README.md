@@ -20,3 +20,5 @@ npx expo start
 ```
 
 Open the app in an iOS or Android development build, Expo Go, or web.
+
+Apk download link: https://expo.dev/artifacts/eas/kuTnDMLr1qhrqpb8NkIuZnUF5ferenql9DhBHC5ERws.apk

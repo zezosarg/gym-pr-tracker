@@ -93,6 +93,29 @@ function formatLoggedAt(date: Date): string {
   })} · ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 }
 
+function getCalendarWeeks(month: Date): (number | null)[][] {
+  const firstWeekday = new Date(month.getFullYear(), month.getMonth(), 1).getDay();
+  const dayCount = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const days: (number | null)[] = [
+    ...Array.from({ length: firstWeekday }, () => null),
+    ...Array.from({ length: dayCount }, (_, index) => index + 1),
+  ];
+  while (days.length % 7 !== 0) days.push(null);
+  return Array.from({ length: days.length / 7 }, (_, index) => days.slice(index * 7, index * 7 + 7));
+}
+
+function withDate(original: Date, year: number, month: number, day: number): Date {
+  return new Date(
+    year,
+    month,
+    day,
+    original.getHours(),
+    original.getMinutes(),
+    original.getSeconds(),
+    original.getMilliseconds(),
+  );
+}
+
 function formatWeight(weight: number): string {
   return Number(weight.toFixed(1)).toString();
 }
@@ -144,6 +167,9 @@ export default function HistoryScreen() {
   const [editWeight, setEditWeight] = useState('');
   const [editReps, setEditReps] = useState('');
   const [editRepRange, setEditRepRange] = useState<RepRange | null>(null);
+  const [editDate, setEditDate] = useState<Date | null>(null);
+  const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [editError, setEditError] = useState('');
   const [deletingEntry, setDeletingEntry] = useState<HistoryEntry | null>(null);
   const [deleteError, setDeleteError] = useState('');
@@ -171,6 +197,7 @@ export default function HistoryScreen() {
     workoutFilter === 'All'
       ? exerciseList
       : exerciseList.filter((exercise) => exercise.muscleGroup === workoutFilter);
+  const calendarWeeks = getCalendarWeeks(calendarMonth);
   const filteredEntries = entries.filter(
     (entry) =>
       (workoutFilter === 'All' || entry.workoutType === workoutFilter) &&
@@ -187,11 +214,15 @@ export default function HistoryScreen() {
     setEditWeight(String(entry.weight));
     setEditReps(entry.reps === null ? '' : String(entry.reps));
     setEditRepRange(entry.repsRange);
+    setEditDate(entry.loggedAt);
+    setCalendarMonth(new Date(entry.loggedAt.getFullYear(), entry.loggedAt.getMonth(), 1));
+    setShowDatePicker(false);
     setEditError('');
   }
 
   function closeEdit() {
     setEditingEntry(null);
+    setShowDatePicker(false);
     setEditError('');
   }
 
@@ -208,11 +239,20 @@ export default function HistoryScreen() {
       setEditError('Reps must be a whole number greater than zero.');
       return;
     }
+    if (!editDate) {
+      setEditError('Select a valid date.');
+      return;
+    }
 
     try {
       getDatabase()
         .update(workoutSets)
-        .set({ weight: parsedWeight, reps: parsedReps, repsRange: editRepRange })
+        .set({
+          weight: parsedWeight,
+          reps: parsedReps,
+          repsRange: editRepRange,
+          loggedAt: editDate,
+        })
         .where(eq(workoutSets.id, editingEntry.id))
         .run();
 
@@ -534,88 +574,214 @@ export default function HistoryScreen() {
         onRequestClose={closeEdit}>
         <View style={styles.modalBackdrop}>
           <View style={styles.editCard}>
-            <Text style={styles.editTitle}>Edit entry</Text>
-            <Text style={styles.editExercise}>{editingEntry?.exerciseName}</Text>
-
-            <Text style={styles.editFieldLabel}>Weight ({editingEntry?.unit})</Text>
-            <TextInput
-              value={editWeight}
-              onChangeText={setEditWeight}
-              keyboardType="decimal-pad"
-              placeholder="0"
-              placeholderTextColor="#647084"
-              style={styles.editInput}
-              accessibilityLabel={`Weight in ${editingEntry?.unit ?? 'selected unit'}`}
-              returnKeyType="done"
-            />
-
-            <Text style={styles.editFieldLabel}>Reps (optional)</Text>
-            <View style={styles.editRepOptions}>
-              {repOptions.map((option) => {
-                const isRange = option === '<6' || option === '>12';
-                const selected = isRange
-                  ? editRepRange === option
-                  : editReps === option && editRepRange === null;
-                return (
+            {showDatePicker ? (
+              <>
+                <Text style={styles.editTitle}>Select date</Text>
+                <Text style={styles.editExercise}>{editingEntry?.exerciseName}</Text>
+                <View style={styles.calendarHeader}>
                   <Pressable
-                    key={option}
                     accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      if (isRange) {
-                        setEditReps('');
-                        setEditRepRange(selected ? null : option);
-                      } else {
-                        setEditReps(selected ? '' : option);
-                        setEditRepRange(null);
-                      }
-                    }}
-                    style={[styles.editRepOption, selected && styles.editRepOptionSelected]}>
-                    <Text
-                      style={[
-                        styles.editRepOptionText,
-                        selected && styles.editRepOptionTextSelected,
-                      ]}>
-                      {option}
-                    </Text>
+                    accessibilityLabel="Previous month"
+                    onPress={() =>
+                      setCalendarMonth(
+                        (month) => new Date(month.getFullYear(), month.getMonth() - 1, 1),
+                      )
+                    }
+                    style={styles.calendarMonthButton}>
+                    <Text style={styles.calendarMonthButtonText}>Previous</Text>
                   </Pressable>
-                );
-              })}
-            </View>
-            <TextInput
-              value={editReps}
-              onChangeText={(value) => {
-                setEditReps(value);
-                setEditRepRange(null);
-              }}
-              keyboardType="number-pad"
-              placeholder="Reps"
-              placeholderTextColor="#647084"
-              style={styles.editInput}
-              accessibilityLabel="Reps, optional"
-              returnKeyType="done"
-            />
+                  <Text style={styles.calendarMonth}>
+                    {calendarMonth.toLocaleDateString(undefined, {
+                      month: 'long',
+                      year: 'numeric',
+                    })}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next month"
+                    onPress={() =>
+                      setCalendarMonth(
+                        (month) => new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                      )
+                    }
+                    style={styles.calendarMonthButton}>
+                    <Text style={styles.calendarMonthButtonText}>Next</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.calendarWeek}>
+                  {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((weekday) => (
+                    <Text key={weekday} style={styles.calendarWeekday}>
+                      {weekday}
+                    </Text>
+                  ))}
+                </View>
+                {calendarWeeks.map((week, weekIndex) => (
+                  <View key={weekIndex} style={styles.calendarWeek}>
+                    {week.map((day, dayIndex) => {
+                      if (day === null) {
+                        return <View key={`empty-${dayIndex}`} style={styles.calendarDayCell} />;
+                      }
 
-            {editError ? (
-              <Text accessibilityRole="alert" style={styles.editError}>
-                {editError}
-              </Text>
-            ) : null}
+                      const selected =
+                        editDate?.getFullYear() === calendarMonth.getFullYear() &&
+                        editDate.getMonth() === calendarMonth.getMonth() &&
+                        editDate.getDate() === day;
+                      return (
+                        <Pressable
+                          key={day}
+                          accessibilityRole="button"
+                          accessibilityLabel={new Date(
+                            calendarMonth.getFullYear(),
+                            calendarMonth.getMonth(),
+                            day,
+                          ).toLocaleDateString(undefined, {
+                            month: 'long',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })}
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            if (!editingEntry) return;
+                            setEditDate(
+                              withDate(
+                                editingEntry.loggedAt,
+                                calendarMonth.getFullYear(),
+                                calendarMonth.getMonth(),
+                                day,
+                              ),
+                            );
+                            setShowDatePicker(false);
+                            setEditError('');
+                          }}
+                          style={[
+                            styles.calendarDayCell,
+                            selected && styles.calendarDaySelected,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.calendarDayText,
+                              selected && styles.calendarDayTextSelected,
+                            ]}>
+                            {day}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ))}
+                <View style={styles.editActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setShowDatePicker(false)}
+                    style={styles.cancelButton}>
+                    <Text style={styles.cancelButtonText}>Back</Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.editTitle}>Edit entry</Text>
+                <Text style={styles.editExercise}>{editingEntry?.exerciseName}</Text>
 
-            <View style={styles.editActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={closeEdit}
-                style={styles.cancelButton}>
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={saveEdit}
-                style={styles.saveButton}>
-                <Text style={styles.saveButtonText}>Save</Text>
-              </Pressable>
-            </View>
+                <Text style={styles.editFieldLabel}>Date</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Choose date, currently ${
+                    editDate?.toLocaleDateString() ?? 'not selected'
+                  }`}
+                  onPress={() => setShowDatePicker(true)}
+                  style={styles.datePickerButton}>
+                  <Text style={styles.datePickerButtonText}>
+                    {editDate?.toLocaleDateString(undefined, {
+                      month: 'long',
+                      day: 'numeric',
+                      year: 'numeric',
+                    }) ?? 'Select date'}
+                  </Text>
+                  <Text style={styles.datePickerButtonHint}>Choose</Text>
+                </Pressable>
+
+                <Text style={styles.editFieldLabel}>Weight ({editingEntry?.unit})</Text>
+                <TextInput
+                  value={editWeight}
+                  onChangeText={setEditWeight}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor="#647084"
+                  style={styles.editInput}
+                  accessibilityLabel={`Weight in ${editingEntry?.unit ?? 'selected unit'}`}
+                  returnKeyType="done"
+                />
+
+                <Text style={styles.editFieldLabel}>Reps (optional)</Text>
+                <View style={styles.editRepOptions}>
+                  {repOptions.map((option) => {
+                    const isRange = option === '<6' || option === '>12';
+                    const selected = isRange
+                      ? editRepRange === option
+                      : editReps === option && editRepRange === null;
+                    return (
+                      <Pressable
+                        key={option}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          if (isRange) {
+                            setEditReps('');
+                            setEditRepRange(selected ? null : option);
+                          } else {
+                            setEditReps(selected ? '' : option);
+                            setEditRepRange(null);
+                          }
+                        }}
+                        style={[styles.editRepOption, selected && styles.editRepOptionSelected]}>
+                        <Text
+                          style={[
+                            styles.editRepOptionText,
+                            selected && styles.editRepOptionTextSelected,
+                          ]}>
+                          {option}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  value={editReps}
+                  onChangeText={(value) => {
+                    setEditReps(value);
+                    setEditRepRange(null);
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="Reps"
+                  placeholderTextColor="#647084"
+                  style={styles.editInput}
+                  accessibilityLabel="Reps, optional"
+                  returnKeyType="done"
+                />
+
+                {editError ? (
+                  <Text accessibilityRole="alert" style={styles.editError}>
+                    {editError}
+                  </Text>
+                ) : null}
+
+                <View style={styles.editActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={closeEdit}
+                    style={styles.cancelButton}>
+                    <Text style={styles.cancelButtonText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={saveEdit}
+                    style={styles.saveButton}>
+                    <Text style={styles.saveButtonText}>Save</Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
           </View>
         </View>
       </Modal>
@@ -1064,6 +1230,78 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 7,
+  },
+  datePickerButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#263347',
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    marginBottom: 14,
+    backgroundColor: '#0c131e',
+  },
+  datePickerButtonText: {
+    color: '#fff',
+    fontSize: 15,
+  },
+  datePickerButtonHint: {
+    color: '#9ff3c9',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  calendarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  calendarMonthButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  calendarMonthButtonText: {
+    color: '#9ff3c9',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  calendarMonth: {
+    color: '#f5f7fb',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  calendarWeek: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  calendarWeekday: {
+    flex: 1,
+    color: '#aeb9ca',
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 8,
+  },
+  calendarDayCell: {
+    flex: 1,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarDaySelected: {
+    borderRadius: 20,
+    backgroundColor: '#173328',
+  },
+  calendarDayText: {
+    color: '#dce4ef',
+    fontSize: 14,
+  },
+  calendarDayTextSelected: {
+    color: '#9ff3c9',
+    fontWeight: '800',
   },
   editRepOptions: {
     flexDirection: 'row',
