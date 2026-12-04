@@ -1,0 +1,78 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build APK with Expo
+        run: npx eas-cli@latest build --platform android --profile preview --wait --json > eas-build.json
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Update APK link in README
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const builds = JSON.parse(fs.readFileSync('eas-build.json', 'utf8'));
+          const buildUrl = [];
+          const visit = (value) => {
+            if (!value || typeof value !== 'object') return;
+            if (typeof value.artifacts?.buildUrl === 'string') {
+              buildUrl.push(value.artifacts.buildUrl);
+            }
+            for (const child of Object.values(value)) visit(child);
+          };
+          visit(builds);
+
+          const url = buildUrl.find((value) =>
+            /^https:\/\/expo\.dev\/artifacts\/eas\/.+\.apk$/.test(value),
+          );
+          if (!url) throw new Error('EAS build completed without an Expo APK download URL.');
+
+          const readmePath = 'README.md';
+          const readme = fs.readFileSync(readmePath, 'utf8');
+          const updated = readme.replace(
+            /^APK download link:.*$/im,
+            `APK download link: [Download the latest APK](${url})`,
+          );
+          if (updated === readme) throw new Error('Could not find the APK download link in README.md.');
+          fs.writeFileSync(readmePath, updated);
+          NODE
+
+      - name: Commit updated APK link
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "APK link is already current."
+            exit 0
+          fi
+          git commit -m "docs: update latest APK download link"
+          git push origin HEAD:main

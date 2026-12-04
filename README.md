@@ -1,24 +1,56 @@
 # Gym PR Tracker
 
-An offline-first workout log built with Expo, Expo Router, SQLite, and Drizzle ORM. Workout sets and exercise records are stored on-device in `gym-pr.db`. Log Push, Pull, or Legs workouts, add personal exercises, save weights in kilograms or pounds, and review personal records.
+An offline-first workout tracker built with Expo, React Native, Expo Router, and SQLite. It runs on iOS, Android, and the web.
 
-## Database migrations
+## Features
 
-Generate a migration after changing `db/schema.ts`:
+- Log Push, Pull, and Legs workouts using the built-in exercises or add your own.
+- Record weights in kilograms or pounds, bodyweight sets, and optional reps.
+- Review recent performance and all-time personal records.
+- Browse workout history and a monthly calendar; edit or delete history entries.
+- Archive exercises without removing their previous history.
+- Import and export workout history as CSV. Exact duplicate rows are skipped during import.
+
+## Data storage
+
+Workout data is stored locally in the SQLite database `gym-pr.db` on the device or browser. The app works offline and does not sync data to a cloud account. Use the CSV export in History to back up or move workout data.
+
+Database migrations run automatically when the app starts. If you change `db/schema.ts`, generate and commit a migration with:
 
 ```bash
 npm run db:generate
 ```
 
-Migrations are applied when the app starts. The default Push/Pull/Legs exercise list is added without removing existing exercises or workout history. Exercises can be archived from the logger; their previous sets remain visible in History. Existing logged weights are retained as kilograms; new entries record their selected unit and reps are optional.
+The app also adds its built-in exercise list on startup without replacing existing workout entries.
 
-## Run the app
+## Run locally
+
+Install dependencies and start the Expo development server:
 
 ```bash
-npm install
+npm ci
 npx expo start
 ```
 
-Open the app in an iOS or Android development build, Expo Go, or web.
+Choose a platform in the Expo CLI, or start it directly:
 
-Apk download link: https://expo.dev/artifacts/eas/kuTnDMLr1qhrqpb8NkIuZnUF5ferenql9DhBHC5ERws.apk
+```bash
+npx expo start --android
+npx expo start --ios
+npx expo start --web
+```
+
+Use Expo Go when the installed SDK supports the app's dependencies, or run a compatible development build. Android and iOS emulator workflows require their respective native development tools.
+
+## Checks
+
+```bash
+npm run lint
+npx tsc --noEmit
+```
+
+## Android APK
+
+[Download the latest APK](https://expo.dev/artifacts/eas/kuTnDMLr1qhrqpb8NkIuZnUF5ferenql9DhBHC5ERws.apk)
+
+Once configured, GitHub Actions starts an EAS APK build for every push to `main` and updates this link only when the build succeeds. Add an `EXPO_TOKEN` repository secret under **Settings > Secrets and variables > Actions** to enable it. Create a token at [expo.dev/settings/access-tokens](https://expo.dev/settings/access-tokens).
