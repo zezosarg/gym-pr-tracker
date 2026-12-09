@@ -196,13 +196,17 @@ export default function LogScreen() {
       return;
     }
 
-    const existing = getDatabase()
+    const matchingExercises = getDatabase()
       .select()
       .from(exercises)
       .all()
-      .find(
-      (exercise) => exercise.name.toLowerCase() === name.toLowerCase(),
-    );
+      .filter((exercise) => exercise.name.toLowerCase() === name.toLowerCase());
+    const existing =
+      matchingExercises.find(
+        (exercise) => exercise.muscleGroup === workoutType && !exercise.isArchived,
+      ) ??
+      matchingExercises.find((exercise) => exercise.muscleGroup === workoutType) ??
+      matchingExercises[0];
     if (existing) {
       if (existing.muscleGroup !== workoutType) {
         setError(`“${existing.name}” is already in ${existing.muscleGroup}.`);
@@ -221,7 +225,9 @@ export default function LogScreen() {
             [...current, restored].sort((a, b) => a.name.localeCompare(b.name)),
           );
           chooseExercise(restored);
+          setSearch('');
           setMessage(`${restored.name} restored to ${workoutType}.`);
+          setError('');
         } catch (caughtError) {
           setError(caughtError instanceof Error ? caughtError.message : 'Unable to restore exercise.');
         }

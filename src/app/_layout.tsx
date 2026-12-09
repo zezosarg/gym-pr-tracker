@@ -1,27 +1,32 @@
-import { eq } from 'drizzle-orm';
-import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { eq } from "drizzle-orm";
+import { useMigrations } from "drizzle-orm/expo-sqlite/migrator";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import migrations from '../../drizzle/migrations';
-import { db, getDatabase, initializeDatabase } from '../../db/client';
-import { exercises } from '../../db/schema';
+import { db, getDatabase, initializeDatabase } from "../../db/client";
+import { exercises } from "../../db/schema";
+import migrations from "../../drizzle/migrations";
 
-type WorkoutType = 'Push' | 'Pull' | 'Legs';
+type WorkoutType = "Push" | "Pull" | "Legs";
 
 const defaultExercises: { name: string; muscleGroup: WorkoutType }[] = [
-  { name: 'Bench Press', muscleGroup: 'Push' },
-  { name: 'Overhead Press', muscleGroup: 'Push' },
-  { name: 'Tricep Pushdowns', muscleGroup: 'Push' },
-  { name: 'Pull-Ups', muscleGroup: 'Pull' },
-  { name: 'Barbell Row', muscleGroup: 'Pull' },
-  { name: 'Bicep Curls', muscleGroup: 'Pull' },
-  { name: 'Deadlift', muscleGroup: 'Pull' },
-  { name: 'Squat', muscleGroup: 'Legs' },
-  { name: 'Romanian Deadlift', muscleGroup: 'Legs' },
-  { name: 'Leg Press', muscleGroup: 'Legs' },
+  { name: "Bench Press", muscleGroup: "Push" },
+  { name: "Overhead Press", muscleGroup: "Push" },
+  { name: "Scull Crushers", muscleGroup: "Push" },
+  { name: "Pull-Ups", muscleGroup: "Pull" },
+  { name: "Back Rows", muscleGroup: "Pull" },
+  { name: "Bicep Curl", muscleGroup: "Pull" },
+  { name: "Deadlift", muscleGroup: "Legs" },
+  { name: "Squat", muscleGroup: "Legs" },
+  { name: "Calf Raises", muscleGroup: "Legs" },
 ];
 
 export default function RootLayout() {
@@ -40,7 +45,7 @@ export default function RootLayout() {
           setDatabaseError(
             caughtError instanceof Error
               ? caughtError.message
-              : 'Unable to open the workout database.',
+              : "Unable to open the workout database.",
           );
         }
       });
@@ -51,7 +56,7 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
       {databaseError ? (
         <SafeAreaView style={styles.centered}>
           <Text style={styles.errorTitle}>Database setup failed</Text>
@@ -82,11 +87,16 @@ function MigratedApp() {
       .then(() => {
         const existingExercises = db.select().from(exercises).all();
         const exercisesByName = new Map(
-          existingExercises.map((exercise) => [exercise.name.toLowerCase(), exercise]),
+          existingExercises.map((exercise) => [
+            exercise.name.toLowerCase(),
+            exercise,
+          ]),
         );
 
         for (const defaultExercise of defaultExercises) {
-          const existingExercise = exercisesByName.get(defaultExercise.name.toLowerCase());
+          const existingExercise = exercisesByName.get(
+            defaultExercise.name.toLowerCase(),
+          );
           if (existingExercise) {
             if (existingExercise.muscleGroup !== defaultExercise.muscleGroup) {
               db.update(exercises)
@@ -105,7 +115,7 @@ function MigratedApp() {
           setSeedError(
             caughtError instanceof Error
               ? caughtError.message
-              : 'Unable to initialize the exercise list.',
+              : "Unable to initialize the exercise list.",
           );
         }
       });
@@ -143,24 +153,24 @@ function MigratedApp() {
 const styles = StyleSheet.create({
   centered: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     padding: 24,
     gap: 12,
-    backgroundColor: '#f5f6fa',
+    backgroundColor: "#f5f6fa",
   },
   loadingText: {
-    color: '#667085',
+    color: "#667085",
     fontSize: 15,
   },
   errorTitle: {
-    color: '#b42318',
+    color: "#b42318",
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   errorText: {
-    color: '#667085',
-    textAlign: 'center',
+    color: "#667085",
+    textAlign: "center",
     fontSize: 14,
   },
 });
