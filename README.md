@@ -51,6 +51,6 @@ npx tsc --noEmit
 
 ## Android APK
 
-[Download the latest APK](https://expo.dev/artifacts/eas/40FY6_IkZmoUTRT7Tmmds7juQLDFuquy_taMc7bYEXU.apk)
+[Download the latest APK](https://expo.dev/artifacts/eas/Pf0z96QewmUka3tWZlq1z3kbRahSG9VuwxZ9_7ihH88.apk)
 
 Once configured, GitHub Actions starts an EAS APK build for every push to `main` and updates this link only when the build succeeds. Add an `EXPO_TOKEN` repository secret under **Settings > Secrets and variables > Actions** to enable it. Create a token at [expo.dev/settings/access-tokens](https://expo.dev/settings/access-tokens).
